@@ -219,6 +219,10 @@ function KeyTableRow({
 		setBusy(false);
 	}
 
+	const blocked = status.blockedReason && (
+		<p data-testid={`${testid}-blocked`} className="px-1 text-xs text-error">{status.blockedReason}</p>
+	);
+
 	// Retain the draft owner but no focus targets while another engine is selected.
 	if (!visible) return null;
 
@@ -276,6 +280,7 @@ function KeyTableRow({
 					)}
 				</div>
 				{hint && <p className="px-1 text-xs text-muted-foreground">{hint}</p>}
+				{!error && blocked}
 				{error && (
 					<p role="alert" data-testid={`${testid}-error`} className="px-1 text-xs text-error">
 						{error}
@@ -286,14 +291,14 @@ function KeyTableRow({
 	}
 
 	return (
-		<div data-testid={testid} className={envOwned ? "opacity-40" : undefined}>
+		<div data-testid={testid}>
 			<button
 				type="button"
 				aria-expanded={expanded}
 				data-testid={`${testid}-row`}
 				onClick={() => !envOwned && onToggle()}
 				className={`flex w-full items-center justify-between gap-3 rounded-sm px-1 py-1.5 text-left ${
-					envOwned ? "cursor-default" : "cursor-pointer transition-colors hover:bg-accent/50"
+					envOwned ? "cursor-default opacity-40" : "cursor-pointer transition-colors hover:bg-accent/50"
 				}`}
 			>
 				<span className="font-ui text-xs text-foreground">{label}</span>
@@ -314,6 +319,7 @@ function KeyTableRow({
 					</span>
 				</span>
 			</button>
+			{blocked}
 			{error && (
 				<p role="alert" data-testid={`${testid}-error`} className="pl-6 text-xs text-error">
 					{error}
@@ -620,7 +626,7 @@ export function KeysSection({
 				{addingEditors.map(provider => (
 					<div key={provider.id} hidden={adding?.id !== provider.id} inert={adding?.id !== provider.id}
 						style={{ display: adding?.id === provider.id ? undefined : "none" }}
-						className="flex items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`key-${provider.id}-editor`}>
+						className="flex flex-wrap items-center gap-2 rounded-sm px-1 py-1.5" data-testid={`key-${provider.id}-editor`}>
 						<span className="shrink-0 font-ui text-xs text-foreground">{provider.label}</span>
 						<AddProviderEditor provider={provider} active={adding?.id === provider.id} onSave={(v) => void saveNewProvider(provider, v)} onCancel={() => discardProviderEditor(provider.id)} error={addError} />
 					</div>

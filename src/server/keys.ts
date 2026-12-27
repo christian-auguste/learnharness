@@ -46,12 +46,15 @@ import {
 	CUSTOM_PROVIDER,
 	type AuthKeyInfo,
 	type AuthKeyStatus,
+	type AuthProviderInfo,
 	genericProviderKeyGuard,
+	isClaudeSubscriptionToken,
 	isKnownAuthKey,
 	isProviderEnvVar,
 	maskKey,
 	validateKeyShape,
 } from "../core/auth-keys.ts";
+import { providerKeyMissing, subscriptionTokenReason, type ModelSlotName, type ProviderKeyMissing } from "../core/settings.ts";
 import { authStore } from "../store/auth.ts";
 import { isSubscriptionProvider, subscriptionConnected } from "../agent/subscription-connections.ts";
 import { customProviderAvailable, installCustomProviderSource } from "./custom-provider.ts";
@@ -160,6 +163,8 @@ export function resolveKeyStatuses(
 		// post fill-gap the file's values LIVE in env, so realEnv is what
 		// distinguishes a REAL env var from the store's own reflection).
 		const live = envValue !== undefined ? envValue : fileValue;
+		const source = isRealEnv ? "env" : live !== undefined ? "file" : "none";
+		const provider = AUTH_PROVIDER_KEYS.find((p) => keyVarsOf(p).includes(id));
 		rows.push({
 			id,
 			info: AUTH_KEYS.find((k) => k.id === id) ?? null,
@@ -167,8 +172,11 @@ export function resolveKeyStatuses(
 			// Custom keys may be one character: even a masked suffix can expose
 			// the entire credential. Preserve inventory, return no key characters.
 			masked: live !== undefined ? id === CUSTOM_PROVIDER.envVar ? "••••" : `${maskKey(live)} (${live.trim().length} chars)` : null,
-			source: isRealEnv ? "env" : live !== undefined ? "file" : "none",
+			source,
 			shadowedByEnv: isRealEnv && fileValue !== undefined && envValue !== fileValue,
+			...(provider && source !== "none" && live !== undefined && isClaudeSubscriptionToken(live)
+				? { blockedReason: subscriptionTokenReason(provider.label, { envVar: id, source }) }
+				: {}),
 		});
 	}
 	return rows;
@@ -196,7 +204,8 @@ export function keyValue(id: string): string | undefined {
  * 2026-09-25): would this provider's key be present at request time?
  * Reads through keyValue — the SAME env-first lookup pi-ai performs
  * natively at every request — so an env-shadowed key counts as present
- * (gate by what would run). Providers absent from AUTH_PROVIDER_KEYS take
+ * (gate by what would run). A Claude subscription token does not count: the
+ * engine never sends one. Providers absent from AUTH_PROVIDER_KEYS take
  * no key at all: nothing to gate, present by definition. */
 export function providerKeyPresent(provider: string): boolean {
 	if (provider === CUSTOM_PROVIDER.id) return customProviderAvailable();
@@ -207,7 +216,22 @@ export function providerKeyPresent(provider: string): boolean {
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable();
 	if (isSubscriptionProvider(provider)) return subscriptionConnected(provider);
 	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
-	return !info || keyValue(info.envVar) !== undefined || (info.legacyEnvVar !== undefined && keyValue(info.legacyEnvVar) !== undefined);
+	return !info || keyVarsOf(info).some((name) => {
+		const value = keyValue(name);
+		return value !== undefined && !isClaudeSubscriptionToken(value);
+	});
+}
+
+function keyVarsOf({ envVar, legacyEnvVar }: AuthProviderInfo): string[] {
+	return legacyEnvVar ? [envVar, legacyEnvVar] : [envVar];
+}
+
+/** The refusal for a provider that failed providerKeyPresent. When a Claude
+ * subscription token is why, it says so and names where the token lives. */
+export function providerKeyRefusal(provider: string, slots: ModelSlotName[]): ProviderKeyMissing {
+	const info = AUTH_PROVIDER_KEYS.find((p) => p.id === provider);
+	const blocked = info && keyVarsOf(info).find((name) => isClaudeSubscriptionToken(keyValue(name) ?? ""));
+	return providerKeyMissing(provider, slots, blocked ? { envVar: blocked, source: boot().realEnv.has(blocked) ? "env" : "file" } : undefined);
 }
 
 /**

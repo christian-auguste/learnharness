@@ -40,7 +40,7 @@ import { useEffect, useRef, useState } from "react";
 import { HostDialog } from "@/components/host-dialog";
 import { useInteractionLayers } from "@/components/interaction-layers";
 import type React from "react";
-import { type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
+import { type AuthKeyStatus, type ModelCatalogEntry, type ModelSlotName, type ModelsSettings, CUSTOM_PROVIDER } from "@/src/core";
 import { prettyModel } from "@/components/usage-format";
 import { ModelMenuList } from "@/components/settings/model-menu";
 import { MenuShell } from "@/components/menu-shell";
@@ -123,6 +123,7 @@ export function prefillLevelFromPin(
  * Save. A save that 400s keeps the line inline (the keys section's
  * shape-gates write user-facing error text). */
 export function SetupKeysBody({
+	blockedReasons,
 	providers,
 	provider,
 	value,
@@ -138,6 +139,8 @@ export function SetupKeysBody({
 	isCustom,
 	onCustomSaved,
 }: {
+	/** Why an existing key can't be used, shown above the picker. */
+	blockedReasons?: readonly string[];
 	/** The full provider roster (GET /api/keys providers) — undefined
 	 *  while it loads; the picker renders an honest empty state then. */
 	providers: ProviderKeyInfo[] | undefined;
@@ -162,6 +165,9 @@ export function SetupKeysBody({
 }) {
 	return (
 		<div className="flex flex-col gap-3 px-6 py-5" data-testid="setup-stage-keys">
+			{blockedReasons?.map((reason) => (
+				<p key={reason} data-testid="setup-key-blocked" className="text-xs text-error">{reason}</p>
+			))}
 			<p className="text-xs text-muted-foreground">
 				Choose your AI provider and paste its API key. You’ll pick your models next.
 			</p>
@@ -276,6 +282,8 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	// menu-open bit (the slot menus' dismissal machinery covers it too —
 	// see the trigger testid branch below).
 	const [keyProviders, setKeyProviders] = useState<ProviderKeyInfo[] | undefined>(undefined);
+	/** Saved or environment keys the app refuses to use, explained. */
+	const [blockedReasons, setBlockedReasons] = useState<string[]>([]);
 	const [keyProvider, setKeyProvider] = useState<ProviderKeyInfo | null>(null);
 	const [keyValue, setKeyValue] = useState("");
 	const [keySaving, setKeySaving] = useState(false);
@@ -299,7 +307,11 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 		let cancelled = false;
 		fetch("/api/keys")
 			.then((r) => r.json())
-			.then((b: { providers?: ProviderKeyInfo[] }) => { if (!cancelled) setKeyProviders(b.providers ?? []); })
+			.then((b: { providers?: ProviderKeyInfo[]; keys?: AuthKeyStatus[] }) => {
+				if (cancelled) return;
+				setKeyProviders(b.providers ?? []);
+				setBlockedReasons((b.keys ?? []).flatMap((key) => key.blockedReason ?? []));
+			})
 			.catch(() => { if (!cancelled) setKeyProviders([]); });
 		return () => { cancelled = true; };
 	}, [keysTick]);
@@ -418,6 +430,7 @@ function OpenSetupDialog({ onClose, onDone }: SetupDialogProps) {
 	}
 
 	const keysBody = <SetupKeysBody
+		blockedReasons={blockedReasons}
 		providers={keyProviders ? [...keyProviders, CUSTOM_PROVIDER_INFO] : undefined}
 		provider={keyProvider}
 		value={keyValue}
